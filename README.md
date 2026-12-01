@@ -1,21 +1,20 @@
 # Pixel Arrange
 
 [![CI](https://github.com/CodeTechDoll/pixel-arrange/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CodeTechDoll/pixel-arrange/actions/workflows/ci.yml)
-[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/CodeTechDoll/pixel-arrange?quickstart=1)
 
 Make a GIF in which the pixels of one picture move into the shape of another. In the example below, the astronaut’s orange suit supplies much of Rayla’s fur. Try a black-and-white source and the cat will be black and white too.
+
+**[Open Pixel Arrange in your browser](https://codetechdoll.github.io/pixel-arrange/)**. The example is ready to try, and any photos you choose stay on your device.
 
 ![The original astronaut portrait, the pixels in motion, and the resulting square orange cat, from left to right](assets/arrangement.png)
 
 ## Try it
 
-**[Download the offline app](https://github.com/CodeTechDoll/pixel-arrange/raw/refs/heads/main/downloads/pixel-arrange.zip)**, unzip it, and open `pixel-arrange.html` in a browser. The file contains the app, the GIF encoder, and both example photos.
-
-**[Open in GitHub Codespaces](https://codespaces.new/CodeTechDoll/pixel-arrange?quickstart=1)** to run it from GitHub. Create or resume your codespace. If the preview tab doesn’t open automatically, open the **Ports** panel and click the globe beside **8000 · Pixel Arrange**. Each invited reviewer can start their own private preview. [GitHub’s port forwarding guide](https://docs.github.com/en/codespaces/developing-in-a-codespace/forwarding-ports-in-your-codespace)
-
 1. Choose a **Source image**. This picture supplies all the colors.
 2. Change the **Target image** to the picture you want the pixels to resemble. The preview updates automatically.
 3. Select **Download GIF** to save the animation. **Show final frame** lets you inspect where the pixels landed.
+
+To use the app offline, unzip the download and open `pixel-arrange.html` in a browser. The file includes the GIF encoder and both example photos. **[Download the offline app](https://github.com/CodeTechDoll/pixel-arrange/releases/latest/download/pixel-arrange.zip)**
 
 Both images are sampled onto a square grid. The default is a center crop. Choose **Fit on white** to include the entire source. Its white padding becomes part of the picture, and transparent areas are also filled with white. A finer **Pixel grid** captures more detail. All image processing runs in your browser.
 
@@ -79,7 +78,9 @@ Run `npm run diagrams` to regenerate the three explanatory GIFs. The four-tile e
 
 CI rebuilds the page and its download archive and checks that both match the committed copies. Tests cover exact color matches, different palettes, crowded paths, and one-to-one placement. The browser tests upload two images, download the GIF, and independently decode all 49 frames to check their colors, positions at each endpoint, and timing. They also exercise a replacement image that fails to load while a render is finishing.
 
-The editable sources are [the matcher and motion code](morph.js), [the GIF worker](render.js), [the browser controls](app.js), and [the page template](page.html). To serve the built app locally, run `python -m http.server 8000 --directory docs` and open `http://localhost:8000`. The same `docs` folder is ready for static hosting. For a future GitHub Pages site, choose **Deploy from a branch → main → /docs**. On a personal account, enabling Pages publishes the site publicly. [GitHub Pages publishing settings](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+The editable sources are [the matcher and motion code](morph.js), [the GIF worker](render.js), [the browser controls](app.js), and [the page template](page.html). To serve the built app locally, run `python -m http.server 8000 --directory docs` and open `http://localhost:8000`. GitHub Pages serves the same `docs` folder from `main`.
+
+For a development preview on GitHub, open a codespace. If the preview tab doesn’t open automatically, select the **Ports** panel and click the globe beside **8000 · Pixel Arrange**. [Open in GitHub Codespaces](https://codespaces.new/CodeTechDoll/pixel-arrange?quickstart=1)
 
 ## Credits
 
