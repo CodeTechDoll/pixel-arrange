@@ -22,10 +22,10 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
-      - name: Rebuild the standalone page
+      - name: Rebuild the standalone page and download
         run: |
           python3 build.py
-          git diff --exit-code -- docs/index.html
+          git diff --exit-code -- docs/index.html downloads/pixel-arrange.zip
       - name: Install browser test tools
         run: |
           npm ci

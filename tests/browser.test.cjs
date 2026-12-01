@@ -135,3 +135,43 @@ test('a pending or invalid replacement cannot download a stale selection', async
   await ready(page);
   assert.match(await page.getByRole('status').textContent(), /GIF ready/);
 });
+
+test('README figures decode and place the illustrated tiles at their assigned destinations', async t => {
+  const page = await openPage(t);
+  for (const name of ['matching', 'motion']) {
+    const file = await readFile(path.resolve(__dirname, '../assets', name + '.gif'));
+    const samples = await page.evaluate(async ({ name, encoded }) => {
+      const decoder = new ImageDecoder({
+        type: 'image/gif', data: Uint8Array.from(atob(encoded), char => char.charCodeAt(0)),
+      });
+      await decoder.tracks.ready;
+      await decoder.completed;
+      const canvas = document.createElement('canvas');
+      canvas.width = 640;
+      canvas.height = 396;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const count = decoder.tracks.selectedTrack.frameCount;
+      async function board(index, left, top, size, dx, dy) {
+        const { image } = await decoder.decode({ frameIndex: index });
+        ctx.drawImage(image, 0, 0);
+        image.close();
+        return Array.from({ length: size * size }, (_, i) =>
+          Array.from(ctx.getImageData(left + dx * (i % size), top + dy * Math.floor(i / size), 1, 1).data).join(','));
+      }
+      let first, last;
+      if (name === 'matching') {
+        first = await board(0, 100, 151, 2, 62, 61);
+        last = await board(count - 1, 440, 151, 2, 62, 61);
+      } else {
+        first = await board(0, 405, 129, 4, 44, 44);
+        last = await board(count - 1, 405, 129, 4, 44, 44);
+      }
+      decoder.close();
+      return { count, first, last };
+    }, { name, encoded: file.toString('base64') });
+    assert.ok(samples.count > 10);
+    assert.ok(new Set(samples.first).size >= 4);
+    const order = name === 'matching' ? [2, 0, 3, 1] : Array.from({ length: 16 }, (_, i) => 15 - i);
+    assert.deepEqual(samples.last, order.map(i => samples.first[i]));
+  }
+});

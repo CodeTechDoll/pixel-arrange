@@ -9,7 +9,7 @@ Make a GIF in which the pixels of one picture move into the shape of another. In
 
 ## Try it
 
-**[Download the standalone HTML](https://github.com/CodeTechDoll/pixel-arrange/raw/refs/heads/main/docs/index.html)** and open it in a browser. The file contains the app, the GIF encoder, and both example photos. It works offline.
+**[Download the offline app](https://github.com/CodeTechDoll/pixel-arrange/raw/refs/heads/main/downloads/pixel-arrange.zip)**, unzip it, and open `pixel-arrange.html` in a browser. The file contains the app, the GIF encoder, and both example photos.
 
 **[Open in GitHub Codespaces](https://codespaces.new/CodeTechDoll/pixel-arrange?quickstart=1)** to run it from GitHub. Create or resume your codespace. If the preview tab doesn’t open automatically, open the **Ports** panel and click the globe beside **8000 · Pixel Arrange**. Each invited reviewer can start their own private preview. [GitHub’s port forwarding guide](https://docs.github.com/en/codespaces/developing-in-a-codespace/forwarding-ports-in-your-codespace)
 
@@ -23,7 +23,15 @@ Both images are sampled onto a square grid. The default is a center crop. Choose
 
 Imagine making a mosaic with an exact supply of colored tiles. The source gives you the tiles. The target tells you where the shadows, highlights, and colors should go.
 
+### 1. Give each tile a destination
+
+![Four lettered source tiles and four numbered target cells split into dark and light pairs. The darkest tile, B, gets cell 4. The result contains the original four source colors.](assets/matching.gif)
+
 The matcher can split both pictures into a darker half and a lighter half. Within the two dark groups it might next split warmer colors from cooler ones. It keeps dividing matching groups into equal counts, sometimes using position to keep nearby tiles together. When each group has one tile left, that source tile has a destination. The target’s outline can come through even when the source has a very different palette.
+
+### 2. Move the tiles and keep the grid full
+
+![Sixteen lettered tiles aim at their opposites. On the left all their ideal paths meet at the center. On the right the actual renderer fills sixteen separate cells throughout. Yellow A finishes at bottom right.](assets/motion.gif)
 
 To animate, each tile aims along a straight line to its destination. Each frame places the tiles into separate cells. Their visible paths can bend considerably where many lines cross. For example, if every tile exchanges places with its opposite, all the lines meet at the center halfway through. The tiles still have to fill the entire square at that moment.
 
@@ -48,7 +56,9 @@ npm test
 
 On Linux, `npx playwright install --with-deps chromium` also installs Chromium’s system libraries. To run only the pixel-mapping tests, use `node --test morph.test.cjs`.
 
-CI rebuilds the downloadable page and checks that it matches the committed copy. Tests cover exact color matches, different palettes, crowded paths, and one-to-one placement. The browser tests upload two images, download the GIF, and independently decode all 49 frames to check their colors, positions at each endpoint, and timing. They also exercise a replacement image that fails to load while a render is finishing.
+Run `npm run diagrams` to regenerate the two explanatory GIFs. The four-tile example gets its destinations from the matcher. The sixteen-tile example draws the actual frame layout beside its ideal coordinates.
+
+CI rebuilds the page and its download archive and checks that both match the committed copies. Tests cover exact color matches, different palettes, crowded paths, and one-to-one placement. The browser tests upload two images, download the GIF, and independently decode all 49 frames to check their colors, positions at each endpoint, and timing. They also exercise a replacement image that fails to load while a render is finishing.
 
 The editable sources are [the matcher and motion code](morph.js), [the GIF worker](render.js), [the browser controls](app.js), and [the page template](page.html). To serve the built app locally, run `python -m http.server 8000 --directory docs` and open `http://localhost:8000`. The same `docs` folder is ready for static hosting. For a future GitHub Pages site, choose **Deploy from a branch → main → /docs**. On a personal account, enabling Pages publishes the site publicly. [GitHub Pages publishing settings](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 

@@ -2,7 +2,8 @@
   "name": "pixel-arrange",
   "private": true,
   "scripts": {
-    "test": "node --test morph.test.cjs tests/browser.test.cjs"
+    "test": "node --test morph.test.cjs tests/browser.test.cjs",
+    "diagrams": "node tools/illustrate.cjs"
   },
   "devDependencies": {
     "playwright": "1.63.0"

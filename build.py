@@ -2,6 +2,7 @@
 import base64
 from pathlib import Path
 from urllib.parse import quote
+from zipfile import ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parent
 
@@ -31,7 +32,18 @@ def main():
             .replace("@@APP@@", read("app.js")))
     folder = ROOT / "docs"
     folder.mkdir(exist_ok=True)
-    (folder / "index.html").write_bytes(page.encode("utf-8"))
+    html = page.encode("utf-8")
+    (folder / "index.html").write_bytes(html)
+
+    # GitHub delivers ZIP files as downloads. Fix timestamps and permissions
+    # so different machines produce the same archive from the same HTML.
+    downloads = ROOT / "downloads"
+    downloads.mkdir(exist_ok=True)
+    entry = ZipInfo("pixel-arrange.html", date_time=(1980, 1, 1, 0, 0, 0))
+    entry.create_system = 3
+    entry.external_attr = 0o100644 << 16
+    with ZipFile(downloads / "pixel-arrange.zip", "w") as archive:
+        archive.writestr(entry, html)
 
 
 if __name__ == "__main__":
