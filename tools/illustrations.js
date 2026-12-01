@@ -65,7 +65,8 @@ if (destination.join() !== '1,3,0,2') throw Error('Update the matching illustrat
 const targetOrder = darkToLight.map(id => destination[id]);
 const letters = 'ABCD';
 
-function position(stage, side, id) {
+// Diagram coordinates for the original grid, the two halves, or the final pairs.
+function matchingTilePosition(stage, side, id) {
   const left = side === 'source';
   const cx = left ? 150 : 490;
   const rank = (left ? darkToLight : targetOrder).indexOf(id);
@@ -108,14 +109,14 @@ function drawMatching({ stage, progress }) {
   // Once paired, animate the source copies on the right into their assigned slots.
   for (const side of ['source', 'target']) {
     for (let id = 0; id < 4; id++) {
-      const [ax, ay, as] = position(oldStage, side, id);
-      const [bx, by, bs] = position(stage, side, id);
+      const [startX, startY, startSize] = matchingTilePosition(oldStage, side, id);
+      const [endX, endY, endSize] = matchingTilePosition(stage, side, id);
       const source = side === 'source';
       const result = !source && stage === 3;
       const sourceId = result ? destination.indexOf(id) : id;
       const color = source || result ? sourceColors[sourceId] : targetColors[id];
       const text = source || result ? letters[sourceId] : String(id + 1);
-      tile(lerp(ax, bx, t), lerp(ay, by, t), lerp(as, bs, t), color, text);
+      tile(lerp(startX, endX, t), lerp(startY, endY, t), lerp(startSize, endSize, t), color, text);
     }
   }
   caption(...captions[stage]);
@@ -168,9 +169,10 @@ function drawMotion({ progress }) {
 }
 
 function timeline(figure) {
-  if (figure === 'matching') {
+  if (figure === 'matching' || figure === 'subdivision') {
+    const lastStage = figure === 'matching' ? 3 : subdivisionSteps.length + 1;
     const frames = [{ stage: 0, progress: 1, delay: 2000 }];
-    for (let stage = 1; stage <= 3; stage++) {
+    for (let stage = 1; stage <= lastStage; stage++) {
       for (let i = 1; i <= 10; i++) {
         frames.push({ stage, progress: i/10, delay: i === 10 ? 2300 : 75 });
       }
@@ -185,7 +187,7 @@ function timeline(figure) {
 
 function renderIllustration(figure) {
   const frames = timeline(figure);
-  const draw = figure === 'matching' ? drawMatching : drawMotion;
+  const draw = { matching: drawMatching, subdivision: drawSubdivision, motion: drawMotion }[figure];
   // Sample the held scenes for one shared palette, including text antialiasing.
   const holds = frames.filter(frame => frame.delay > 1000);
   const stride = canvas.width * canvas.height * 4;

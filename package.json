@@ -1,5 +1,6 @@
 {
   "name": "pixel-arrange",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "test": "node --test morph.test.cjs tests/browser.test.cjs",

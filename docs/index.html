@@ -1,4 +1,28 @@
 <!doctype html>
+<!-- Pixel Arrange original code
+MIT License
+
+Copyright (c) 2026 CodeTechDoll
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+Sample images keep their respective terms. The gifenc notice is included with its code below.
+-->
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -930,223 +954,273 @@ function colorTableSize(length) {
 }
 var src_default = GIFEncoder;
 
-// The worker supplies opaque, equally sized RGBA square grids.
-function sequence(count) {
-  return Uint32Array.from({ length: count }, (_, i) => i);
+// A pixel ID is its row-major cell number: row * gridSize + column. The ID
+// stays with the source tile even when groups or animation frames reorder it.
+function pixelIds(count) {
+  return Uint32Array.from({ length: count }, (_, index) => index);
 }
 
-// Partition an id array around rank k. The comparator breaks ties by id.
-function selectRank(ids, start, end, k, compare) {
+// In-place quickselect. In [start, end), put the lowest (rank - start) IDs
+// by the supplied ordering before rank. The two halves can remain unsorted.
+function partitionAtRank(ids, start, end, rank, compare) {
   let left = start;
   let right = end - 1;
   while (left < right) {
-    const pivot = ids[(left + right) >>> 1];
-    let i = left;
-    let j = right;
-    while (i <= j) {
-      while (compare(ids[i], pivot) < 0) i++;
-      while (compare(ids[j], pivot) > 0) j--;
-      if (i <= j) {
-        const saved = ids[i];
-        ids[i++] = ids[j];
-        ids[j--] = saved;
+    const pivotId = ids[Math.floor((left + right) / 2)];
+    let scanLeft = left;
+    let scanRight = right;
+    while (scanLeft <= scanRight) {
+      while (compare(ids[scanLeft], pivotId) < 0) scanLeft++;
+      while (compare(ids[scanRight], pivotId) > 0) scanRight--;
+      if (scanLeft <= scanRight) {
+        const savedId = ids[scanLeft];
+        ids[scanLeft] = ids[scanRight];
+        ids[scanRight] = savedId;
+        scanLeft++;
+        scanRight--;
       }
     }
-    if (k <= j) right = j;
-    else if (k >= i) left = i;
-    else break;
+    if (rank <= scanRight) right = scanRight;
+    else if (rank >= scanLeft) left = scanLeft;
+    else return;
   }
 }
 
-function rgbKey(rgba, i) {
-  const offset = i * 4;
+// Three color bytes fit in one integer for equality checks and palette lookups.
+// The browser has already composited transparency over white.
+function rgbKey(rgba, pixelId) {
+  const offset = pixelId * 4;
   return (rgba[offset] << 16) | (rgba[offset + 1] << 8) | rgba[offset + 2];
 }
 
-function descriptors(rgba, size) {
-  const count = size * size;
-  const fields = Array.from({ length: 5 }, () => new Float32Array(count));
-  const [light, warmth, green, x, y] = fields;
-  for (let i = 0; i < count; i++) {
-    const [r, g, b] = rgba.subarray(i * 4, i * 4 + 3);
-    light[i] = (54 * r + 183 * g + 19 * b) / 65280;
-    warmth[i] = (r - b) / 255 * 0.46;
-    green[i] = (2 * g - r - b) / 510 * 0.46;
-    x[i] = (i % size) / size * 0.14;
-    y[i] = Math.floor(i / size) / size * 0.14;
-  }
-  // Relative tones keep the face legible even in a very different exposure.
-  // Give equal tones equal ranks, including a completely flat image.
-  const order = sequence(count).sort((a, b) => light[a] - light[b]);
-  for (let lo = 0; lo < count;) {
-    let hi = lo + 1;
-    const tone = light[order[lo]];
-    while (hi < count && light[order[hi]] === tone) hi++;
-    const rank = (lo + hi - 1) / (2 * Math.max(1, count - 1));
-    for (let p = lo; p < hi; p++) light[order[p]] = 1.5 * rank + 0.5 * tone;
-    lo = hi;
-  }
-  return fields;
+function idsSortedByColor(rgba) {
+  const ids = pixelIds(rgba.length / 4);
+  const colorKeys = ids.map(id => rgbKey(rgba, id));
+  return ids.sort((first, second) => colorKeys[first] - colorKeys[second] || first - second);
 }
 
-function spread(field, ids, lo, hi) {
-  let total = 0;
-  let squares = 0;
-  for (let i = lo; i < hi; i++) {
-    const value = field[ids[i]];
-    total += value;
-    squares += value * value;
+const featureNames = ['brightness', 'warmth', 'green contrast', 'horizontal position', 'vertical position'];
+
+// One typed array per feature, indexed by pixel ID. Group splits rearrange IDs
+// while the RGB pixels and feature values stay at their original addresses.
+function measurePixelFeatures(rgba, gridSize) {
+  const pixelCount = gridSize * gridSize;
+  const features = featureNames.map(() => new Float32Array(pixelCount));
+  const [brightness, warmth, greenContrast, horizontal, vertical] = features;
+  for (let id = 0; id < pixelCount; id++) {
+    const offset = id * 4;
+    const red = rgba[offset];
+    const green = rgba[offset + 1];
+    const blue = rgba[offset + 2];
+    brightness[id] = (54 * red + 183 * green + 19 * blue) / (256 * 255);
+    warmth[id] = (red - blue) / 255 * 0.46;
+    greenContrast[id] = (2 * green - red - blue) / 510 * 0.46;
+    horizontal[id] = (id % gridSize) / gridSize * 0.14;
+    vertical[id] = Math.floor(id / gridSize) / gridSize * 0.14;
   }
-  return Math.max(0, squares - total * total / (hi - lo));
+
+  // Combine the measured tone with its relative rank in this picture. Even
+  // a dim source can supply the target's highlights. Tied tones share a rank.
+  const darkestFirst = pixelIds(pixelCount).sort((a, b) => brightness[a] - brightness[b]);
+  for (let start = 0; start < pixelCount;) {
+    let end = start + 1;
+    const tone = brightness[darkestFirst[start]];
+    while (end < pixelCount && brightness[darkestFirst[end]] === tone) end++;
+    const relativeRank = (start + end - 1) / (2 * Math.max(1, pixelCount - 1));
+    for (let index = start; index < end; index++) {
+      brightness[darkestFirst[index]] = 1.5 * relativeRank + 0.5 * tone;
+    }
+    start = end;
+  }
+  return features;
 }
 
-function matchPixels(source, target, size) {
-  const count = size * size;
-  const destination = new Uint32Array(count);
-  const byColor = (rgba) => {
-    const keys = sequence(count).map(i => rgbKey(rgba, i));
-    return sequence(count).sort((a, b) => keys[a] - keys[b] || a - b);
-  };
-  const a = byColor(source);
-  const b = byColor(target);
-  if (a.every((id, i) => rgbKey(source, id) === rgbKey(target, b[i]))) {
-    for (let i = 0; i < count; i++) destination[a[i]] = b[i];
-    return destination;
+// Sum of squared deviations from the group mean. The groups being compared
+// have equal counts, so this ranks features in the same order as variance.
+function featureSpread(values, ids, start, end) {
+  let sum = 0;
+  let sumOfSquares = 0;
+  for (let index = start; index < end; index++) {
+    const value = values[ids[index]];
+    sum += value;
+    sumOfSquares += value * value;
+  }
+  return Math.max(0, sumOfSquares - sum * sum / (end - start));
+}
+
+// Return the destination cell for each source ID. The optional callback lets
+// a diagram observe completed splits. Snapshots are copied only when requested.
+function matchPixels(source, target, gridSize, onSplit) {
+  const sourceIds = idsSortedByColor(source);
+  const targetIds = idsSortedByColor(target);
+  const destinationBySource = new Uint32Array(sourceIds.length);
+  const sameColorsAndCounts = sourceIds.every((id, index) => rgbKey(source, id) === rgbKey(target, targetIds[index]));
+  if (sameColorsAndCounts) {
+    for (let index = 0; index < sourceIds.length; index++) {
+      destinationBySource[sourceIds[index]] = targetIds[index];
+    }
+    return destinationBySource;
   }
 
-  const sourceFields = descriptors(source, size);
-  const targetFields = descriptors(target, size);
-  function pair(lo, hi) {
-    if (hi - lo === 1) {
-      destination[a[lo]] = b[lo];
+  const sourceFeatures = measurePixelFeatures(source, gridSize);
+  const targetFeatures = measurePixelFeatures(target, gridSize);
+
+  // Each call is one node of an implicit binary tree: the same index range
+  // in the two ID arrays represents two groups that must match each other.
+  function pairGroups(start, end) {
+    if (end - start === 1) {
+      destinationBySource[sourceIds[start]] = targetIds[start];
       return;
     }
-    // Split both populations on the feature where they share the most variation.
-    let bestAxis = 0;
-    let bestSpread = -1;
-    for (let axis = 0; axis < sourceFields.length; axis++) {
-      const shared = Math.min(spread(sourceFields[axis], a, lo, hi),
-                              spread(targetFields[axis], b, lo, hi));
-      if (shared > bestSpread) {
-        bestAxis = axis;
-        bestSpread = shared;
+
+    let splitAxis = 0;
+    let largestSharedSpread = -1;
+    for (let axis = 0; axis < sourceFeatures.length; axis++) {
+      const sharedSpread = Math.min(featureSpread(sourceFeatures[axis], sourceIds, start, end),
+                                    featureSpread(targetFeatures[axis], targetIds, start, end));
+      if (sharedSpread > largestSharedSpread) {
+        splitAxis = axis;
+        largestSharedSpread = sharedSpread;
       }
     }
-    const mid = (lo + hi) >>> 1;
-    const s = sourceFields[bestAxis];
-    const t = targetFields[bestAxis];
-    selectRank(a, lo, hi, mid, (i, j) => s[i] - s[j] || i - j);
-    selectRank(b, lo, hi, mid, (i, j) => t[i] - t[j] || i - j);
-    pair(lo, mid);
-    pair(mid, hi);
+
+    // Take the same number of lower-ranked cells on each side. Pixel ID
+    // breaks ties at the median, including in completely flat regions.
+    const middle = Math.floor((start + end) / 2);
+    const sourceValues = sourceFeatures[splitAxis];
+    const targetValues = targetFeatures[splitAxis];
+    partitionAtRank(sourceIds, start, end, middle, (a, b) => sourceValues[a] - sourceValues[b] || a - b);
+    partitionAtRank(targetIds, start, end, middle, (a, b) => targetValues[a] - targetValues[b] || a - b);
+    onSplit?.({
+      feature: featureNames[splitAxis],
+      lower: { source: sourceIds.slice(start, middle), target: targetIds.slice(start, middle) },
+      upper: { source: sourceIds.slice(middle, end), target: targetIds.slice(middle, end) },
+    });
+    pairGroups(start, middle);
+    pairGroups(middle, end);
   }
-  pair(0, count);
-  return destination;
+  pairGroups(0, sourceIds.length);
+  return destinationBySource;
 }
 
-// Return the source id occupying each output cell. Straight lines describe
-// desired positions. Filling every cell can bend the visible paths substantially.
-function frameLayout(destination, size, fraction) {
-  const ids = sequence(size * size);
-  if (fraction <= 0) return ids;
-  const layout = new Uint32Array(ids.length);
+// Return the source ID occupying each output cell. This is the reverse lookup
+// direction from matchPixels. The first and last layouts are known exactly.
+function frameLayout(destinationBySource, gridSize, fraction) {
+  const sourceIds = pixelIds(gridSize * gridSize);
+  if (fraction <= 0) return sourceIds;
+  const sourceByCell = new Uint32Array(sourceIds.length);
   if (fraction >= 1) {
-    for (const id of ids) layout[destination[id]] = id;
-    return layout;
+    for (const id of sourceIds) sourceByCell[destinationBySource[id]] = id;
+    return sourceByCell;
   }
-  const t = fraction * fraction * (3 - 2 * fraction);
-  const x = new Float32Array(ids.length);
-  const y = new Float32Array(ids.length);
-  for (const id of ids) {
-    const fromX = id % size;
-    const fromY = Math.floor(id / size);
-    x[id] = fromX + ((destination[id] % size) - fromX) * t;
-    y[id] = fromY + (Math.floor(destination[id] / size) - fromY) * t;
+
+  // Smoothstep changes the speed on the line between the two endpoints.
+  // Several tiles may aim at the same point, especially when paths cross.
+  const progress = fraction * fraction * (3 - 2 * fraction);
+  const desiredX = new Float32Array(sourceIds.length);
+  const desiredY = new Float32Array(sourceIds.length);
+  for (const id of sourceIds) {
+    const startX = id % gridSize;
+    const startY = Math.floor(id / gridSize);
+    const destination = destinationBySource[id];
+    desiredX[id] = startX + (destination % gridSize - startX) * progress;
+    desiredY[id] = startY + (Math.floor(destination / gridSize) - startY) * progress;
   }
-  const byX = (i, j) => x[i] - x[j] || y[i] - y[j] || i - j;
-  const byY = (i, j) => y[i] - y[j] || x[i] - x[j] || i - j;
-  function place(start, left, top, width, height) {
+  const byX = (a, b) => desiredX[a] - desiredX[b] || desiredY[a] - desiredY[b] || a - b;
+  const byY = (a, b) => desiredY[a] - desiredY[b] || desiredX[a] - desiredX[b] || a - b;
+
+  // Split the actual rectangle on its longer side. Each half takes exactly
+  // as many IDs as it has cells, so even a pile-up fills the entire frame.
+  function fillRectangle(start, left, top, width, height) {
     if (width * height === 1) {
-      layout[top * size + left] = ids[start];
+      sourceByCell[top * gridSize + left] = sourceIds[start];
       return;
     }
-    // Partition by desired position but allocate exactly the capacity of each half.
-    // Rounding trajectories independently would overwrite pixels and leave holes.
     const end = start + width * height;
     if (width >= height) {
-      const half = width >>> 1;
-      const cut = start + half * height;
-      selectRank(ids, start, end, cut, byX);
-      place(start, left, top, half, height);
-      place(cut, left + half, top, width - half, height);
+      const leftWidth = Math.floor(width / 2);
+      const cut = start + leftWidth * height;
+      partitionAtRank(sourceIds, start, end, cut, byX);
+      fillRectangle(start, left, top, leftWidth, height);
+      fillRectangle(cut, left + leftWidth, top, width - leftWidth, height);
     } else {
-      const half = height >>> 1;
-      const cut = start + half * width;
-      selectRank(ids, start, end, cut, byY);
-      place(start, left, top, width, half);
-      place(cut, left, top + half, width, height - half);
+      const topHeight = Math.floor(height / 2);
+      const cut = start + topHeight * width;
+      partitionAtRank(sourceIds, start, end, cut, byY);
+      fillRectangle(start, left, top, width, topHeight);
+      fillRectangle(cut, left, top + topHeight, width, height - topHeight);
     }
   }
-  place(0, 0, 0, size, size);
-  return layout;
+  fillRectangle(0, 0, 0, gridSize, gridSize);
+  return sourceByCell;
 }
 
+// Keep exact colors until the grid exceeds GIF's 256-color limit. The Map
+// lets every occurrence of an RGB color reuse the same palette index.
 function sourcePalette(rgba) {
-  const colors = new Map();
+  const indexByColor = new Map();
   const palette = [];
   const indices = new Uint8Array(rgba.length / 4);
-  for (let i = 0; i < indices.length; i++) {
-    const key = rgbKey(rgba, i);
-    if (!colors.has(key)) {
-      if (colors.size === 256) {
-        const reduced = exports.quantize(rgba, 256, { format: 'rgb565' });
-        return { palette: reduced, indices: exports.applyPalette(rgba, reduced, 'rgb565') };
+  for (let pixelId = 0; pixelId < indices.length; pixelId++) {
+    const colorKey = rgbKey(rgba, pixelId);
+    if (!indexByColor.has(colorKey)) {
+      if (palette.length === 256) {
+        const reducedPalette = exports.quantize(rgba, 256, { format: 'rgb565' });
+        return { palette: reducedPalette, indices: exports.applyPalette(rgba, reducedPalette, 'rgb565') };
       }
-      colors.set(key, palette.length);
-      palette.push([key >>> 16, (key >>> 8) & 255, key & 255]);
+      indexByColor.set(colorKey, palette.length);
+      palette.push([colorKey >>> 16, (colorKey >>> 8) & 255, colorKey & 255]);
     }
-    indices[i] = colors.get(key);
+    indices[pixelId] = indexByColor.get(colorKey);
   }
   return { palette, indices };
 }
 
-function enlarge(indices, size, scale) {
-  const width = size * scale;
-  const output = new Uint8Array(width * width);
-  for (let y = 0; y < size; y++) {
-    const row = y * scale * width;
-    for (let x = 0; x < size; x++) {
-      const start = row + x * scale;
-      output.fill(indices[y * size + x], start, start + scale);
+// Nearest-neighbor scaling gives each grid cell a solid square in the GIF.
+// Expand one row horizontally, then copy that row into the rest of the square.
+function enlarge(indices, gridSize, scale) {
+  const outputWidth = gridSize * scale;
+  const output = new Uint8Array(outputWidth * outputWidth);
+  for (let y = 0; y < gridSize; y++) {
+    const firstRow = y * scale * outputWidth;
+    for (let x = 0; x < gridSize; x++) {
+      const start = firstRow + x * scale;
+      output.fill(indices[y * gridSize + x], start, start + scale);
     }
-    for (let dy = 1; dy < scale; dy++) output.copyWithin(row + dy * width, row, row + width);
+    for (let rowOffset = 1; rowOffset < scale; rowOffset++) {
+      output.copyWithin(firstRow + rowOffset * outputWidth, firstRow, firstRow + outputWidth);
+    }
   }
   return output;
 }
 
+// One worker job owns one GIF. Compute destinations and the palette once,
+// then stream frames to the encoder in order. Only the finished still needs RGBA.
 self.onmessage = ({ data: { source, target, size } }) => {
   try {
-    const { palette, indices } = sourcePalette(source);
-    const destination = matchPixels(source, target, size);
+    const { palette, indices: colorBySource } = sourcePalette(source);
+    const destinationBySource = matchPixels(source, target, size);
     const encoder = exports.GIFEncoder();
-    const steps = 48;
-    const width = 384;
-    const finalRGBA = new Uint8ClampedArray(indices.length * 4);
-    for (let f = 0; f <= steps; f++) {
-      const layout = frameLayout(destination, size, f / steps);
-      const frame = Uint8Array.from(layout, id => indices[id]);
-      encoder.writeFrame(enlarge(frame, size, width / size), width, width, {
-        palette: f === 0 ? palette : undefined,
-        delay: f === 0 ? 650 : f === steps ? 1500 : 50,
+    const intervals = 48;
+    const outputWidth = 384;
+    const finalRGBA = new Uint8ClampedArray(colorBySource.length * 4);
+    for (let frameNumber = 0; frameNumber <= intervals; frameNumber++) {
+      const sourceByCell = frameLayout(destinationBySource, size, frameNumber / intervals);
+      const frameColors = Uint8Array.from(sourceByCell, sourceId => colorBySource[sourceId]);
+      const firstFrame = frameNumber === 0;
+      const lastFrame = frameNumber === intervals;
+      encoder.writeFrame(enlarge(frameColors, size, outputWidth / size), outputWidth, outputWidth, {
+        palette: firstFrame ? palette : undefined,
+        delay: firstFrame ? 650 : lastFrame ? 1500 : 50,
         repeat: 0,
       });
-      if (f === steps) {
-        for (let i = 0; i < frame.length; i++) {
-          finalRGBA.set(palette[frame[i]], i * 4);
-          finalRGBA[i * 4 + 3] = 255;
+      if (lastFrame) {
+        for (let cell = 0; cell < frameColors.length; cell++) {
+          finalRGBA.set(palette[frameColors[cell]], cell * 4);
+          finalRGBA[cell * 4 + 3] = 255;
         }
       }
-      self.postMessage({ frame: f + 1, total: steps + 1 });
+      self.postMessage({ frame: frameNumber + 1, total: intervals + 1 });
     }
     encoder.finish();
     const bytes = encoder.bytes();
@@ -1158,118 +1232,129 @@ self.onmessage = ({ data: { source, target, size } }) => {
 
 </script>
 <script>
-const el = id => document.getElementById(id);
-const preview = el('preview');
-const assets = { source: el('source-thumb'), target: el('target-thumb') };
-const revisions = { source: 0, target: 0 };
+const element = id => document.getElementById(id);
+const preview = element('preview');
+const selectedImages = { source: element('source-thumb'), target: element('target-thumb') };
+const selectionRevisions = { source: 0, target: 0 };
 const pendingImages = new Set();
-const workerURL = URL.createObjectURL(new Blob([el('worker-code').textContent], { type: 'text/javascript' }));
-let worker, gifURL, stillURL, playing;
-let generation = 0;
+const workerScriptUrl = URL.createObjectURL(new Blob([element('worker-code').textContent], { type: 'text/javascript' }));
+let worker, gifUrl, finalFrameUrl, isPlaying;
+let currentRenderId = 0;
 let renderStatus = '';
 
 function updateStatus(message = renderStatus) {
   renderStatus = message;
-  el('save').disabled = !gifURL || pendingImages.size > 0;
-  el('status').textContent = pendingImages.size ? 'Opening selected photo…' : message;
+  element('save').disabled = !gifUrl || pendingImages.size > 0;
+  element('status').textContent = pendingImages.size ? 'Opening selected photo…' : message;
 }
 
-function sample(image, size, fit) {
+// Sample both pictures on the same square grid. Paint the white matte first so
+// transparent input pixels and any padding from a fitted image get the same treatment.
+function sampleGrid(image, size, fitWholeImage) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const factor = size / (fit ? Math.max : Math.min)(image.naturalWidth, image.naturalHeight);
-  const w = image.naturalWidth * factor;
-  const h = image.naturalHeight * factor;
+  const referenceSide = fitWholeImage
+    ? Math.max(image.naturalWidth, image.naturalHeight)
+    : Math.min(image.naturalWidth, image.naturalHeight);
+  const scale = size / referenceSide;
+  const drawWidth = image.naturalWidth * scale;
+  const drawHeight = image.naturalHeight * scale;
   ctx.fillStyle = 'white';
   ctx.fillRect(0, 0, size, size);
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(image, (size - w) / 2, (size - h) / 2, w, h);
+  ctx.drawImage(image, (size - drawWidth) / 2, (size - drawHeight) / 2, drawWidth, drawHeight);
   return ctx.getImageData(0, 0, size, size).data;
 }
 
+// Show the encoded GIF or its final still from the same render.
 function showResult(play) {
-  playing = play;
-  preview.src = play ? gifURL : stillURL;
+  isPlaying = play;
+  preview.src = play ? gifUrl : finalFrameUrl;
   preview.alt = play ? 'Source pixels moving into the shape of the target' : 'Final rearrangement of the source pixels';
-  el('caption').textContent = play ? 'Animation preview' : 'Final frame';
-  el('playback').textContent = play ? 'Show final frame' : 'Play animation';
+  element('caption').textContent = play ? 'Animation preview' : 'Final frame';
+  element('playback').textContent = play ? 'Show final frame' : 'Play animation';
 }
 
 function renderFailed(message) {
   worker?.terminate();
   worker = null;
-  el('error').textContent = message;
-  el('progress').hidden = true;
+  element('error').textContent = message;
+  element('progress').hidden = true;
   updateStatus('Render interrupted.');
-  el('retry').hidden = false;
+  element('retry').hidden = false;
 }
 
+// Latest render wins. Decoding can finish after a second selection or settings
+// change, so check the render ID before starting work or accepting a worker reply.
 async function render() {
-  const thisGeneration = ++generation;
+  const renderId = ++currentRenderId;
   worker?.terminate();
   worker = null;
-  preview.src = assets.target.src;
+  preview.src = selectedImages.target.src;
   preview.alt = 'Target photo';
-  el('caption').textContent = 'Target photo';
-  if (gifURL) URL.revokeObjectURL(gifURL);
-  gifURL = null;
-  stillURL = null;
-  el('playback').hidden = el('retry').hidden = true;
-  el('progress').hidden = false;
-  el('progress').removeAttribute('value');
-  el('error').textContent = '';
+  element('caption').textContent = 'Target photo';
+  if (gifUrl) URL.revokeObjectURL(gifUrl);
+  gifUrl = null;
+  finalFrameUrl = null;
+  element('playback').hidden = element('retry').hidden = true;
+  element('progress').hidden = false;
+  element('progress').removeAttribute('value');
+  element('error').textContent = '';
   updateStatus('Matching source pixels…');
   try {
-    await Promise.all(Object.values(assets).map(image => image.decode()));
-    if (thisGeneration !== generation) return;
-    const size = Number(el('size').value);
-    const fit = el('framing').value === 'contain';
-    el('source-thumb').style.objectFit = fit ? 'contain' : 'cover';
-    const source = sample(assets.source, size, fit);
-    const target = sample(assets.target, size, false);
-    worker = new Worker(workerURL);
+    await Promise.all(Object.values(selectedImages).map(image => image.decode()));
+    if (renderId !== currentRenderId) return;
+    const size = Number(element('size').value);
+    const fitWholeImage = element('framing').value === 'contain';
+    element('source-thumb').style.objectFit = fitWholeImage ? 'contain' : 'cover';
+    const source = sampleGrid(selectedImages.source, size, fitWholeImage);
+    const target = sampleGrid(selectedImages.target, size, false);
+    worker = new Worker(workerScriptUrl);
     worker.onerror = event => {
-      if (thisGeneration === generation) renderFailed(event.message || 'Could not start the image worker.');
+      if (renderId === currentRenderId) renderFailed(event.message || 'Could not start the image worker.');
     };
     worker.onmessage = ({ data }) => {
-      if (thisGeneration !== generation) return;
+      if (renderId !== currentRenderId) return;
       if (data.error) return renderFailed(data.error);
       if (!data.bytes) {
         if (data.frame === 1) updateStatus('Rearranging pixels…');
-        el('progress').max = data.total;
-        el('progress').value = data.frame;
+        element('progress').max = data.total;
+        element('progress').value = data.frame;
         return;
       }
       const blob = new Blob([data.bytes], { type: 'image/gif' });
-      gifURL = URL.createObjectURL(blob);
+      gifUrl = URL.createObjectURL(blob);
       const still = document.createElement('canvas');
       still.width = still.height = size;
       still.getContext('2d').putImageData(new ImageData(data.finalRGBA, size, size), 0, 0);
-      stillURL = still.toDataURL();
+      finalFrameUrl = still.toDataURL();
       showResult(!matchMedia('(prefers-reduced-motion: reduce)').matches);
-      el('progress').hidden = true;
-      el('playback').hidden = false;
+      element('progress').hidden = true;
+      element('playback').hidden = false;
       updateStatus(data.colors === 1
         ? 'Single-color source. Every arrangement looks the same.'
         : 'GIF ready · 384 × 384 · ' + (blob.size / 1000000).toFixed(1) + ' MB');
       worker.terminate();
       worker = null;
     };
+    // Transfer the pixel buffers to the worker to avoid copying both images.
     worker.postMessage({ source, target, size }, [source.buffer, target.buffer]);
   } catch (error) {
-    if (thisGeneration === generation) renderFailed(error.message || 'Image processing failed.');
+    if (renderId === currentRenderId) renderFailed(error.message || 'Image processing failed.');
   }
 }
 
 for (const kind of ['source', 'target']) {
-  const input = el(kind + '-file');
-  el('pick-' + kind).onclick = () => input.click();
+  const input = element(kind + '-file');
+  element('pick-' + kind).onclick = () => input.click();
   input.onchange = async () => {
     const file = input.files[0];
     if (!file) return;
     input.value = '';
-    const revision = ++revisions[kind];
+    // Source and target decode independently. Only the latest selection for
+    // this slot can replace its image; a failed decode keeps the previous one.
+    const selectionId = ++selectionRevisions[kind];
     pendingImages.add(kind);
     updateStatus();
     const url = URL.createObjectURL(file);
@@ -1277,33 +1362,33 @@ for (const kind of ['source', 'target']) {
     image.src = url;
     try {
       await image.decode();
-      if (revision !== revisions[kind]) {
+      if (selectionId !== selectionRevisions[kind]) {
         URL.revokeObjectURL(url);
         return;
       }
-      const old = assets[kind].src;
+      const previousUrl = selectedImages[kind].src;
       pendingImages.delete(kind);
-      assets[kind] = image;
-      el(kind + '-thumb').src = url;
-      el(kind + '-name').textContent = file.name;
-      if (old.startsWith('blob:')) URL.revokeObjectURL(old);
+      selectedImages[kind] = image;
+      element(kind + '-thumb').src = url;
+      element(kind + '-name').textContent = file.name;
+      if (previousUrl.startsWith('blob:')) URL.revokeObjectURL(previousUrl);
       render();
     } catch {
       URL.revokeObjectURL(url);
-      if (revision === revisions[kind]) {
+      if (selectionId === selectionRevisions[kind]) {
         pendingImages.delete(kind);
-        el('error').textContent = 'Could not open ' + file.name + '. Try a PNG, JPEG or WebP.';
+        element('error').textContent = 'Could not open ' + file.name + '. Try a PNG, JPEG or WebP.';
         updateStatus();
       }
     }
   };
 }
-el('size').onchange = el('framing').onchange = el('retry').onclick = render;
-el('playback').onclick = () => showResult(!playing);
-el('save').onclick = () => {
-  if (!gifURL || pendingImages.size) return;
+element('size').onchange = element('framing').onchange = element('retry').onclick = render;
+element('playback').onclick = () => showResult(!isPlaying);
+element('save').onclick = () => {
+  if (!gifUrl || pendingImages.size) return;
   const link = document.createElement('a');
-  link.href = gifURL;
+  link.href = gifUrl;
   link.download = 'pixel-arrange.gif';
   document.body.append(link);
   link.click();

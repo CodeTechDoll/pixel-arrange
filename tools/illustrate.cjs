@@ -13,7 +13,8 @@ async function renderFigures() {
     await page.addScriptTag({ path: path.join(root, 'vendor/gifenc.cjs') });
     await page.addScriptTag({ path: path.join(root, 'morph.js') });
     await page.addScriptTag({ path: path.join(__dirname, 'illustrations.js') });
-    for (const name of ['matching', 'motion']) {
+    await page.addScriptTag({ path: path.join(__dirname, 'subdivision.js') });
+    for (const name of ['matching', 'subdivision', 'motion']) {
       const data = await page.evaluate(figure => renderIllustration(figure), name);
       await fs.writeFile(path.join(root, 'assets', name + '.gif'), Buffer.from(data, 'base64'));
     }

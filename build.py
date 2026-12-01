@@ -12,12 +12,14 @@ def read(name):
 
 
 def embedded_photo(name):
+    """Encode a bundled example so the downloaded page can open it offline."""
     data = (ROOT / "assets" / name).read_bytes()
     encoded = base64.b64encode(data).decode("ascii")
     return "data:image/jpeg;base64," + quote(encoded, safe="")
 
 
 def main():
+    """Embed the worker, controls and notices in the HTML, then package that same file."""
     worker = "\n".join([
         "/* gifenc 1.0.3\n" + read("vendor/gifenc-LICENSE.md") + "*/",
         "const exports = {};",
@@ -26,6 +28,7 @@ def main():
         read("render.js"),
     ])
     page = (read("page.html")
+            .replace("@@CODE_LICENSE@@", read("LICENSE").rstrip())
             .replace("@@SOURCE@@", embedded_photo("astronaut.jpg"))
             .replace("@@TARGET@@", embedded_photo("square-rayla.jpg"))
             .replace("@@WORKER@@", worker)
