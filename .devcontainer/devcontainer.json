@@ -1,0 +1,12 @@
+{
+  "name": "Pixel Arrange",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+  "postStartCommand": "sh .devcontainer/start-preview.sh",
+  "forwardPorts": [8000],
+  "portsAttributes": {
+    "8000": {
+      "label": "Pixel Arrange",
+      "onAutoForward": "openBrowser"
+    }
+  }
+}
